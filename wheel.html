@@ -1,0 +1,351 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8" />
+<title>Converted Shader (round() fixed, A macros + hsv2rgb)</title>
+<style>
+html,body{margin:0;height:100%;background:#000}
+canvas{width:100%;height:100%;display:block}
+</style>
+</head>
+<body>
+<canvas id="gl"></canvas>
+
+<!-- Vertex shader -->
+<script id="vs" type="x-shader/x-vertex">
+attribute vec2 a;
+void main(){gl_Position=vec4(a,0.0,1.0);} 
+</script>
+
+<!-- Fragment shader -->
+<script id="fs" type="x-shader/x-fragment">
+precision highp float;
+uniform vec3 iResolution;
+uniform float iTime;
+
+// Helper round functions for GLSL ES (round() may be unsupported)
+float roundf(float x){ return floor(x + 0.5); }
+vec2 roundv(vec2 v){ return floor(v + vec2(0.5)); }
+
+// Useful macros and helpers
+#define I iResolution.xy
+#define A min(I.x, I.y)
+#define A_ (max(I.x, I.y) / A)
+
+mat2 rot(float a){return mat2(cos(a),sin(a),-sin(a),cos(a));}
+#define s_ smoothstep
+
+vec3 hsv2rgb(vec3 c)
+{
+    vec4 K = vec4(1.0, 2.0 / 3.0, 1.0 / 3.0, 3.0);
+    vec3 p = abs(fract(c.xxx + K.xyz) * 6.0 - K.www);
+    return c.z * mix(K.xxx, clamp(p - K.xxx, 0.0, 1.0), c.y);
+}
+
+// === USER SHADER CODE START ===
+
+float h(vec2 a){return fract(fract(dot(a,a*.01)/.012345)+123.456);} 
+// Updated D macro to use roundv
+#define D vec2 t=vec2(.01,.015);float p;vec2 ut=roundv(u/t);u-=t*ut;p=max(abs(u.x)-.005,abs(u.y)-.0025);float r=h((ut+.5)-5.*20.);if(r<.1){p=1.;}
+vec2 ol(vec2 u){D;return vec2(p,h(ut));}
+vec3 gol(vec2 u){D;return vec3(ut,p);} 
+const float spd=.1;float prc,prc_;
+
+// rep: replaced round() with roundf()
+float rep(inout vec2 u,float rep){
+    float r=6.28/rep;
+    float a=roundf(atan(u.y,u.x)/r)*r;
+    u=vec2(dot(u,vec2(cos(a),sin(a))),dot(u,vec2(-sin(a),cos(a))));
+    return floor(mod((roundf(a/r)+rep*.5),rep));
+}
+
+float M, W, S_, CH, CI, VI, VI_;
+vec2 pos;
+vec3 wP, mP;
+
+float leafsLayer( vec2 u, float s, float r, float c ){
+
+    u *= vec2( .6 + h( vec2(r * r, r + 5. ) ) * .2, 1. );
+    u.y += pow( ( abs(u.x)) * .9, 2. ) * .8;
+
+    vec2 v = u;
+    float p = 1.0;
+    float i = rep( u, c );
+    float r_ = h( vec2(i, i+r) );
+
+    u.x -= s + r_ * .1;
+    p = length( u ) - .1;
+
+    u = v * rot( .1256 );
+    i = rep( u, c );
+    u.x -= s + r_ * .1;
+    p = min(p, length( u ) - .1);
+
+    u = v;
+    float j = rep( u, roundf( c / .5 ) );
+    u.x -= s + h( vec2(j, j+r) ) * .05;
+    p = min(p, length( u ) - .15);
+    u = v;
+    p = min(p, length( u ) - s);
+
+    return p;
+}
+
+float sp( vec3 p ){
+    p.y = abs( p.y ) - .1;
+    float z = clamp( roundf( p.x / .08 ), 0., 2. );
+    p.x -= .08 * z;
+    p.xy *= rot( .26 );
+    return max(length( p.xz ) - .005, abs( p.y + .1 ) - .17 * z) * .77778;
+}
+
+float ld( vec3 p ){
+    vec3 q = p;
+    VI = roundf( q.x / .07 );
+    float x = clamp( VI, 0., 3. );
+    q.x -= .07 * x;
+    float mval = max( length( q.xy + vec2( x == 3. ? -.09 : 0., 0 ) ) - .01, abs( p.z  + .06 ) - .06 - ( x == 3. ?  .02 : 0. ) );
+    M = mval;
+    return min(min(max(length( p.zy ) - .01, abs( p.x ) - .3), M), sp( p ) * .55556);
+}
+
+float window( vec3 p, float i ){
+    p.xy *= rot( 6.28 / 12. * -i + prc );
+    if( p.y > 0. ) return 1.;
+    return max(length( p.xy ) - ( .055 ), abs( p.z ) - .05001);
+}
+
+float window_( vec3 p, float i ){
+    p.xy *= rot( 6.28 / 12. * -i + prc );
+    wP = p;
+    if( p.y > 0. ) return 1.;
+    return max(max(abs( p.x ) - .2, abs( p.y ) - .05), abs( p.z ) - .03);
+}
+
+float chair( vec3 p ){
+    float i = rep( p.xy, 12. );
+    CI = i;
+    p.x -= .6;
+    float a = 6.28 / 12.;
+    float T = prc ;
+    p.xy -= vec2(sin( i * a - T  ), cos(  i * a - T )) * .08;
+    float d = min(max(max(( length( p.xy ) - .07 ) * .66667, abs( p.z ) - .05) * .55556, -window_( p, i ) ), W = window( p, i ));
+    if( CI == 6. ){
+        vec2 re = vec2( A_, 1. );
+        if( I.y > I.x ) re = re.yx;
+        p.xy *= rot( -a * .6 );
+        mP = p;
+        vec2 q = vec2( length( p.xy ) - .07, p.z );
+        S_ = max(abs( q.x ) - .001, abs( q.y ) - .05 );
+        d = min(d, S_);
+    }
+    return d;
+}
+
+float wheel( vec3 p ){
+    p.z = abs( p.z ) - .1;
+    float i = rep( p.xy, 12. );
+    VI_ = i;
+    p.x -= .3;
+    return ld( p );
+}
+
+float cl( vec3 p ){
+    p.z -= .05;
+    vec3 q = p;
+    p.x = abs( p.x ) - .1; p.z = abs( p.z ) - .2; p.y += .15; p.xy *= rot( .7 );
+    return min( ( length( p.xz ) - .03 *  (1. - p.y  ) ), max(length( q.xy ) - .015, abs( q.z ) - .23) ) * .333334;
+}
+
+float df( vec3 p ){
+    vec3 q = p;
+    q.xy *= rot( -prc );
+    if( p.y < -pos.y * 2. ) return 1.;
+    CH = chair( q );
+    return min( CH, min(wheel( q ), cl( p ) ) );
+}
+
+vec3 l(in vec3 b) {
+  vec2 a = vec2(1, -1) * .5773;
+  return normalize(a.xyy * df(b + a.xyy * 5e-4) + a.yyx * df(b + a.yyx * 5e-4) + a.yxy * df(b + a.yxy * 5e-4) + a.xxx * df(b + a.xxx * 5e-4));
+}
+
+float E = 0.0;
+
+vec4 tra( vec3 o, vec3 r, float t_, int l ){
+    float t=0., d=0., tmp=0.;
+    vec3 p=vec3(0.);
+    for( int i=0; i<512; ++i ){
+        if( float(i) >= t_ ) break;
+        p = o + r * t;
+        p.z -= 2.;
+        p.xz *= rot( prc * .5 );
+        d = df( p );
+        if( d - tmp > 0. / A && d - tmp < 2. / A && l == 1  ){
+            E = 1.;
+        }
+        t += d;
+        if( t < .01 ) break;
+    }
+    return vec4(p, d);
+}
+
+vec4 sd(vec3 o, vec3 r) {
+  float t=0., d=0., s=0.;
+  vec3 p=vec3(0.);
+  for (int i = 0; i < 24; ++i) {
+    p = o + r * t;
+    p.z -= 3.;
+    p.x += p.y * .65; p.x += 1.; p.y += .6;
+    p.yz *= rot( .2 ); p.xy *= rot( .2 );
+    d = df(p);
+    s += (d < 1e-3) ? (1. - float(i) / 12.) * .2 * (p.y / 2. - .2) : 0.;
+    t += d;
+  }
+  return vec4( p, s );
+}
+
+float drawL( inout vec3 c, vec2 u, float r ){
+    float rs = .9;
+    float r_ = h( vec2(r + r, r + 5. ) );
+    float leaf = leafsLayer( u, .4, r, 5. + roundf( 3. * r_ )  );
+    c = mix(c, vec3( 0.75, 0.98, 0.25 ) * ( r_ * .2 + .8 ), s_( 1. / A, -1. / A, leaf));
+    if( r_ > .4 ){
+        c = mix(c, vec3( 0.21, 0.42, 0.18 ), step( ol( u * rot( .3 ) ).x, 0. ) * s_( (7. + r ) / A, 0., abs( leafsLayer( u, .2, r, 5. + roundf( 3. * r_ )  ) ) ) *  step( sin( atan( u.x * 2., u.y ) - h( vec2(r * r, r + 5. ) ) - 1.57 + r_ * .5  ), 0. ) );
+    }
+    return rs;
+}
+
+void warn( inout vec3 c, vec2 u ){
+    vec2 v = u;
+    float i = rep( u, 40. );
+    float r_= h( vec2( i * 2., i - 5. ) );
+    u.x -= .1 * 2.5 * r_ + cos( r_ * (prc_ + 2.) * 30. ) * .2 + A_ * .2;
+    c = mix(c, vec3( step( ol( u ).x, 0. ) ), ( 1. - step( sin(  atan( u.y , u.x - .5 ) + 1.57  ), .999 ) ) * .5);
+}
+
+void fc( inout vec3 c, vec2 u ){
+    vec2 v = u;
+    v *= 2.; v.y += pos.y * 2. - 1.1; v.x -= fract( prc_ * .1 );
+    float rs = .9;
+    // convert float loops to int loops for GLSL compatibility
+    for(int ii = -7; ii < 7; ++ii){
+        float i = float(ii);
+        float r = h( vec2( i - 3. , i * 5. ) );
+        rs = min(rs, drawL( c, (v * .5 + v * ( r * .5 + .5 ) ) - vec2( i ,  -r * 2. ),  4. * r + 4. ));
+    }
+    c = mix(c, vec3(0), s_( 2. / A, 0., abs( rs ) - .02 ) * .4);
+    v.x += 2.; v.y -= .2; rs = .9;
+    for(int ii = -7; ii < 7; ++ii){
+        float i = float(ii);
+        float r = h( vec2( i - 3. , i * 5. ) );
+        rs = min(rs, drawL( c, (v * .5 + v * ( r * .5 + .5 ) ) - vec2( i ,  -r * 2. ),  4. * r + 4. ));
+    }
+    c = mix(c, vec3(0), s_( 2. / A, 0., abs( rs ) - .02 ) * .4);
+}
+
+float cu( vec2 u, vec2 a ){
+    return max(abs( u.x ) - a.x, abs( u.y ) - a.y);
+}
+
+vec2 floore( vec2 u, vec2 w_ ){
+    vec2 v = u;
+    float d=0.; float x = floor( w_.x / .17 ); float y = floor( w_.y / .15 );
+    for(int ii=0; ii<2; ++ii){ if(float(ii) >= x) break; v.x = abs( v.x ) - .1; }
+    for(int jj=0; jj<20; ++jj){ if(float(jj) >= y) break; v.y = abs( v.y ) - .1; }
+    float w = cu( v, vec2( .05 ) );
+    return vec2(s_( 2. / A, -2. / A, cu( u + vec2( 0., w_.y * .1 ), vec2( w_.x, w_.y ) ) ), s_( 2. / A, -2. / A, w ));
+}
+
+float gs( vec2 u ){
+    float p=0., s = 3., r = length(u) - .25, n = max(9., 7.), a = 6.28 / n;
+    u *= rot( sin( roundf( r * s + .3 ) / 4. ) * .5 * -prc_ );
+    vec2 v = u; float vi_ = rep( v, 20. ); v.x -= 1.5;
+    p += s_( 1. / A, 0., abs(max(fract(length( u ) + .01 * sin( atan( u.x, u.y ) * 25. - a ) * s * 2. + .25), length( u ) - 5.)) - .05 );
+    if( h( vec2( vi_ * 5., vi_ + 5. ) ) > .8 ) p *= (1. - step( cu( v, vec2( 5., .1 ) ), 0. ));
+    return p;
+}
+
+float bg( inout vec3 c, vec2 u, float i ){
+    vec2 v = u; u.x += fract( prc_ * .05 ) * 2.; float x = roundf( u.x / 1.1 ); u.x -= 1.1 * x;
+    vec2 rect = vec2( .2 + .3 * h( vec2( x - .5 + i, x * 5. * i ) ), .5 * h( vec2( (x + .5) * i, x / 25. + i ) ) + ( I.y > I.x  ? .5 : .2) );
+    u.y += pos.y - rect.y;
+    vec2 f_ = floore( u , rect );
+    c = mix(c, vec3( .3 ) * ( i / ( I.y > I.x ? 25. : 8. ) ) * (  step( ol( u / 3. ).x, 0. ) + .4 ), f_.x );
+    if(h( vec2( x, i+1.) ) > .3) c = mix(c, vec3( .7 ) * ( i / ( I.y > I.x ? 25. : 8. ) ), f_.y);
+    return f_.x;
+}
+
+void clouds( inout vec3 c, vec2 u ){
+    vec2 olt = ol( u.xy * rot( .7 ) ); float olt_ = step( olt.x, 0. ); u.x += fract( prc_ * .1 )  * .1; u *= 3.; u -= pos * vec2( -3, 3 ); vec2 v = u; u -= vec2( .7, -.7 ); float t1_ = leafsLayer( u + vec2( -.1, .1 ), .3, 4., 6. ); c = mix(c, vec3( 0. ), s_( 1. / A, -1. / A, leafsLayer( u , .3, 5., 6. ) ) * olt_ * .3 ); float a_ = s_( 1. / A, -1. / A, t1_ ); c = mix(c, vec3(1), a_ * .95 ); c = mix(c, vec3(0), s_( 1. / A, 0., abs(leafsLayer( u + vec2( .7, .5 ), .3, 25., 15. )) - .07 ) * a_ * .3 * olt_ ); u = v; u -= vec2( 1, -2 ); float cl = s_( 1. / A, -1. / A, leafsLayer( u, .25, 25., 5. ) ); c = mix(c, vec3( 1. ), cl * .9 ); c = mix(c, vec3( 0. ), cl * .95 * step( ol( u.xy * rot( .7 ) ).x, 0. ) * .3 ); c = mix(c, vec3( 1. ), cl * s_( 1. / A, -1. / A, leafsLayer( u + vec2( -.1, .25 ), .4, 25., 6. ) ) ); u = v; u -= vec2( 2.8, -3. ); u *= .6; cl = s_( 1. / A, -1. / A, leafsLayer( u, .2, 25., 5. ) ); c = mix(c, vec3( 1. ), cl ); u /= .6; c = mix(c, vec3( 0. ), cl * s_( 1. / A, -1. / A, s_( 1. / A, -1. / A, leafsLayer( u - vec2( .3, -.2 ), .4, 25., 6. ) )  ) * olt_ * .6 ); }
+
+void skyRim( inout vec3 c, vec2 u ){
+    u.x -= pos.x * .9; u.y -= pos.y * .9; c = mix(c, vec3(0), s_( -15. / A, 15. / A, sin( atan( u.x, u.y ) * 1. + .5 - .7 * ( 2. + log(  length( u ) * 5.  ) )  ) - .999  ) * step( ol( u ).x, 0. ) * .3 );
+}
+
+void sun( inout vec3 c, vec2 u ){
+    vec2 v = u; vec3 gol_ = gol( v ); u *= 6.; u -= pos * 6. - vec2( 1 ); c = mix(c, mix(vec3( 0.88, 0.13, 0.93 ), vec3( 0.86, 0.07, 0.48 ), u.y * 2. - pos.y), gs( u ) * s_( -5. / A, 5. / A, length( u ) - 1. ) ); if( I.x >= I.y ){ c = mix(c, hsv2rgb(vec3(gol_.y * .015 + .2, .7 + h( vec2( gol_.y, 0 ) ) * .5, .7 + h( vec2( gol_.y, 0 ) ) * .5 )) * .6 + .4 * mix(vec3( 0.95, 0.07, 0.18 ), vec3( 1.00, 1.00, 1.00 ), 1. -  ( gol_.y * .015 - .5 )), step( length( u ) - 1.2, 0. ) * step( gol_.z, 0. ) ); } else { c = mix(c, hsv2rgb(vec3(gol_.y * .015 * ( A_ - 1. ), .7 + h( vec2( gol_.y * .015, 0 ) ) * .5, .7 + h( vec2( gol_.y * .015, 0 ) ) * .5 )), step( length( u ) - 1.2, 0. ) * step( gol_.z, 0. ) ); }
+}
+
+vec4 scene( inout vec3 c, vec2 u, float it_ ){
+    vec3 p, o = vec3( 0, 0, -1 ), r = vec3( u, 1 );
+    c = mix(vec3( 0.88, 0.13, 0.93 ), vec3( 0.86, 0.07, 0.48 ), ( u.y + 1.) / 2. );
+    skyRim( c, u ); sun( c, u );
+    float f_=0., it = 8.; vec2 ip = vec2(.5, .3);
+    if( I.y > I.x ){ it = 25.; ip = vec2( .35, .2 ); }
+    for(int ii=0; ii<50; ++ii){ float i = float(ii); if( i >= it ) break; f_ += bg( c, u * 3. + vec2( 0, pos.y * 3. ) - vec2( -i, i ) * ip, i ); }
+    f_ = clamp( f_, 0., 1. ); clouds( c, u );
+    if( fract( prc_ * .1 ) >= .8 ){ o.y -= .06 * ( fract( prc_ * .5 ) ); o.z += 2.3 * ( fract( prc_ * .5 ) ); }
+    vec4 mT = tra( o, vec3( u * .3, 1 ), it_, 1 ); p = mT.xyz; float d = mT.w; vec3 g = vec3( u * .3, 1 ); g.xz *= rot( prc * .5 ); g = normalize( g ); vec4 sd_ = sd( o, g  ); vec2 ol_ = ol( sd_.xy );
+    c = mix(c, vec3( 0 ), ( clamp( sd_.w, -.0, 1. )  * .4 + clamp( sd_.w, -.0, 1. ) * ( step( ol_.x, 0. )  * (1. -  ol_.y)  ) * max( -l( sd_.xyz ).z, 0. ) ) * f_ );
+    if( d < 1e-3 ){
+        vec3 nor = l( p ), ep = vec3( .1, .1, 1 ), LightPosition = vec3( 0.20, 0.50, -.5 ), lightVec = normalize( LightPosition - ep), reflectVec = reflect( -lightVec, nor), viewVec = normalize( -ep );
+        float dif = max( dot( lightVec, nor ), 0. ), spec = pow( max( dot (reflectVec, viewVec), 0. ), 5. );
+        c = mix(c, vec3( clamp( 1. - spec, 0., 1. ) ) + .1, 1. - d );
+        if( spec < .8 ){ c = mix(c, vec3( 0.88, 0.64, 0.09 ) , ( 1. - d ) ); float fp = dot( vec3( 0., -.1, -.7 ), l(p) ); if( abs( fp ) < .4 ) c = mix(c, vec3(0.), clamp( fp * 15., 0., .05 ) ); }
+        df( p );
+        if( d == M ){
+            vec2 q = vec2( VI, VI_ );
+            float r = h(q -   ( roundf( fract(iTime) * 3. ) ) );
+            if( VI < roundf( fract(iTime * .5 ) * 3. ) ) c = mix(c, hsv2rgb(vec3( r * 2., .5 + r * .5, .5 + r * .5 )) * ( dif + .7 + .3 ), ( 1. - d ) );
+            if( VI == 4. ){ c = mix(c, vec3( clamp( dif * 18., 0., 1. ) * .1 + .3 ), 1. - d ); }
+        }
+        float cic_ = CI / 6.;
+        vec3 cic = hsv2rgb(vec3(cic_, .9, .3 + cic_ * .4));
+        if( d == CH ){ c = mix(c, cic, ( 1. - CH ) * spec ); }
+        if( d == W ){ c = mix(c, vec3(1), 1.); }
+    }
+    E *= clamp( d, 0., 1. );
+    c = mix(c, vec3( .1 ), E );
+    if( I.y > I.x ) fc( c, u );
+    return vec4( mP, d );
+}
+
+void mainImage( out vec4 U, in vec2 V ){
+    prc = fract( iTime * spd ) * 3.14; prc_ = iTime; pos = vec2( A_, 1. ); if( I.y > I.x ){ pos = pos.yx; }
+    vec2 u = (vec2(V.x, I.y - V.y) * 2.0 - I.xy) / A; vec3 c = vec3(0.); vec3 mP = vec3(0.);
+    vec4 sc = scene( c, u, 100. ); mP = sc.rgb; float d = sc.w;
+    if( d == S_ && CI == 6. ){ prc = 0.; prc_ = 0.; scene( c, mP.zy / -.01, 32. ); c = mix( mix(vec3( 0.88, 0.13, 0.93 ), vec3( 0.86, 0.07, 0.48 ), ( (mP.y / -.01 + 1.) / 2. ) ), c, s_( .7,  -.7, abs( mP.y / -.01 )  - A_* .4 ) ); }
+    if( fract( prc_ * .1 ) >= .8 ) warn( c, u );
+    U = vec4(c, 1.);
+}
+
+void main(){vec4 outC; mainImage(outC, vec2(gl_FragCoord.x, iResolution.y - gl_FragCoord.y)); gl_FragColor = outC; }
+</script>
+
+<script>
+(function(){
+ const canvas=document.getElementById('gl');
+ const gl=canvas.getContext('webgl');
+ if(!gl){alert('WebGL not supported');return;}
+ function resize(){let d=window.devicePixelRatio||1;canvas.width=canvas.clientWidth*d;canvas.height=canvas.clientHeight*d;gl.viewport(0,0,canvas.width,canvas.height);}window.onresize=resize;resize();
+ function sh(id,t){let s=gl.createShader(t);gl.shaderSource(s,document.getElementById(id).textContent);gl.compileShader(s);if(!gl.getShaderParameter(s,gl.COMPILE_STATUS)){throw new Error(gl.getShaderInfoLog(s));}return s;}
+ let p=gl.createProgram();gl.attachShader(p,sh('vs',gl.VERTEX_SHADER));gl.attachShader(p,sh('fs',gl.FRAGMENT_SHADER));gl.bindAttribLocation(p,0,'a');gl.linkProgram(p);if(!gl.getProgramParameter(p,gl.LINK_STATUS)){throw new Error(gl.getProgramInfoLog(p));}gl.useProgram(p);
+ let b=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,b);gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([-1,-1,1,-1,-1,1,1,1]),gl.STATIC_DRAW);gl.enableVertexAttribArray(0);gl.vertexAttribPointer(0,2,gl.FLOAT,false,0,0);
+ let uRes=gl.getUniformLocation(p,'iResolution');let uTime=gl.getUniformLocation(p,'iTime');
+ let start=performance.now();
+ function draw(){resize();let time=(performance.now()-start)/1000;gl.uniform3f(uRes,canvas.width,canvas.height,1);gl.uniform1f(uTime,time);gl.drawArrays(gl.TRIANGLE_STRIP,0,4);requestAnimationFrame(draw);}draw();
+})();
+</script>
+</body>
+</html>

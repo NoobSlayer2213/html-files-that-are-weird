@@ -1,0 +1,185 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8" />
+<title>Raymarch Shader - HTML</title>
+<style>html,body{height:100%;margin:0;background:#000}canvas{width:100%;height:100%;display:block}</style>
+</head>
+<body>
+<canvas id="gl"></canvas>
+
+<script id="vs" type="x-shader/x-vertex">
+attribute vec2 a_pos;
+void main(){gl_Position = vec4(a_pos, 0.0, 1.0);} 
+</script>
+
+<script id="fs" type="x-shader/x-fragment">
+precision highp float;
+uniform vec3 iResolution; // xy = pixel resolution, z unused
+uniform float iTime;
+
+#define resolution iResolution
+#define time iTime
+
+vec3 objcol;
+
+// by Dave_Hoskins
+float hash12(vec2 p)
+{
+    vec3 p3  = fract(vec3(p.xyx) * .1031);
+    p3 += dot(p3, p3.yzx + 33.33);
+    return fract((p3.x + p3.y) * p3.z);
+}
+
+mat2 rot(float a){
+    float s = sin(a), c = cos(a);
+    return mat2(c, s, -s, c);
+}
+
+float de(vec3 pos)
+{
+    float t = mod(time,17.);
+    float a=smoothstep(13.,15.,t)*8.-smoothstep(4.,0.,t)*4.;
+    float f=sin(time*5.+sin(time*20.)*.2);
+    pos.xz *= rot(time+.5);
+    pos.yz *= rot(time);
+    vec3 p = pos;
+    float s=1.;
+    for (int i=0; i<4; i++){
+        p=abs(p)*1.3-.5-f*.1-a;
+        p.xy*=rot(radians(45.));
+        p.xz*=rot(radians(45.));
+        s*=1.3;
+    }
+    float fra = length(p)/s-.5;
+    pos.xy *= rot(time);
+    p = abs(pos) - 2. - a;
+    float d = length(p) - .7;
+    d = min(d, max(length(p.xz)-.1,p.y));
+    d = min(d, max(length(p.yz)-.1,p.x));
+    d = min(d, max(length(p.xy)-.1,p.z));
+    p = abs(pos);
+    p.x -= 4.+a+f*.5;
+    d = min(d, length(p) - .7);
+    d = min(d, length(p.yz-abs(sin(p.x*.5-time*10.)*.3)));
+    p = abs(pos);
+    p.y -= 4.+a+f*.5;
+    d = min(d, length(p) - .7);
+    d = min(d, max(length(p.xz)-.1,p.y));
+    d = min(d, fra);
+    objcol = abs(p);
+    if (d==fra) objcol=vec3(2.,0.,0.);
+    return d;
+}
+
+vec3 normal(vec3 p) {
+    vec2 d = vec2(0., .01);
+    return normalize(vec3(de(p+d.yxx), de(p+d.xyx), de(p+d.xxy))-de(p));
+}
+
+vec3 march(vec3 from, vec3 dir)
+{
+    float d = 0., td = 0., maxdist = 30.;
+    vec3 p = from, col = vec3(0.);
+    for (int i = 0; i<100; i++)
+    {
+        float d2 = de(p) * (1.-hash12(gl_FragCoord.xy+time)*.2);
+        if (d2<0.)
+        {
+            vec3 n = normal(p);
+            dir = reflect(dir, n);
+            d2 = .1;
+        }
+        d = max(.01, abs(d2));
+        p += d * dir;
+        td += d;
+        if (td>maxdist) break;
+        col += .01 * objcol;
+    }
+    return pow(col, vec3(2.));
+}
+
+void mainImage( out vec4 fragColor, in vec2 fragCoord )
+{
+    vec2 uv = fragCoord / resolution.xy - .5;
+    uv.x *= resolution.x / resolution.y;
+    vec3 from = vec3(0.,0.,-10.);
+    vec3 dir = normalize(vec3(uv, 1.));
+    vec3 col = march(from, dir);
+
+    fragColor = vec4(col,1.);
+}
+
+// WebGL uses gl_FragCoord with origin at top-left. Shadertoy uses bottom-left.
+// We'll call mainImage with flipped Y so the shader behaves like Shadertoy.
+void main(){
+    vec2 fragCoord = vec2(gl_FragCoord.x, iResolution.y - gl_FragCoord.y);
+    vec4 outC;
+    mainImage(outC, fragCoord);
+    gl_FragColor = outC;
+}
+
+</script>
+
+<script>
+(function(){
+    const canvas = document.getElementById('gl');
+    const gl = canvas.getContext('webgl');
+    if(!gl){ alert('WebGL not supported'); return; }
+
+    function resize(){
+        const dpr = window.devicePixelRatio || 1;
+        canvas.width = Math.floor(canvas.clientWidth * dpr);
+        canvas.height = Math.floor(canvas.clientHeight * dpr);
+        gl.viewport(0,0,canvas.width,canvas.height);
+    }
+    window.addEventListener('resize', resize);
+    resize();
+
+    function compile(id, type){
+        const src = document.getElementById(id).textContent;
+        const sh = gl.createShader(type);
+        gl.shaderSource(sh, src);
+        gl.compileShader(sh);
+        if(!gl.getShaderParameter(sh, gl.COMPILE_STATUS)){
+            console.error('Shader compile error for', id, gl.getShaderInfoLog(sh));
+            throw new Error(gl.getShaderInfoLog(sh));
+        }
+        return sh;
+    }
+
+    const vs = compile('vs', gl.VERTEX_SHADER);
+    const fs = compile('fs', gl.FRAGMENT_SHADER);
+    const prog = gl.createProgram();
+    gl.attachShader(prog, vs);
+    gl.attachShader(prog, fs);
+    gl.bindAttribLocation(prog, 0, 'a_pos');
+    gl.linkProgram(prog);
+    if(!gl.getProgramParameter(prog, gl.LINK_STATUS)){
+        console.error('Program link error', gl.getProgramInfoLog(prog));
+        throw new Error(gl.getProgramInfoLog(prog));
+    }
+    gl.useProgram(prog);
+
+    const quad = new Float32Array([-1,-1, 1,-1, -1,1, 1,1]);
+    const buf = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, buf); gl.bufferData(gl.ARRAY_BUFFER, quad, gl.STATIC_DRAW);
+    gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0,2,gl.FLOAT,false,0,0);
+
+    const uRes = gl.getUniformLocation(prog, 'iResolution');
+    const uTime = gl.getUniformLocation(prog, 'iTime');
+
+    const start = performance.now();
+    function draw(){
+        resize();
+        const t = (performance.now() - start) / 1000;
+        gl.uniform3f(uRes, canvas.width, canvas.height, 0.0);
+        gl.uniform1f(uTime, t);
+        gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+        requestAnimationFrame(draw);
+    }
+    draw();
+})();
+</script>
+
+</body>
+</html>

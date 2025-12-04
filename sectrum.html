@@ -1,0 +1,207 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Disturbing Fractal Horror Portal — Fixed & Stable</title>
+<style>
+    body { margin: 0; overflow: hidden; background: black; }
+</style>
+</head>
+<body>
+
+<script type="module">
+import * as THREE from "https://cdn.jsdelivr.net/npm/three@0.168/build/three.module.js";
+
+const renderer = new THREE.WebGLRenderer();
+renderer.setSize(window.innerWidth, window.innerHeight);
+document.body.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+const camera = new THREE.OrthographicCamera(-1,1,1,-1,0,1);
+
+const geometry = new THREE.PlaneGeometry(2, 2);
+
+const fragmentShader = `
+
+precision highp float;
+
+uniform float iTime;
+uniform vec2 iResolution;
+
+float gTime;
+
+// smooth rainbow color
+vec3 rainbow(float t){
+    return 0.5 + 0.5*cos(6.28318*(vec3(1.0,0.66,0.33)*t) + vec3(0,2,4));
+}
+
+mat2 rot(float a){
+    float c = cos(a), s = sin(a);
+    return mat2(c, -s, s, c);
+}
+
+float sdBox(vec3 p, vec3 b){
+    vec3 q = abs(p) - b;
+    return length(max(q,0.0))
+         + min(max(q.x,max(q.y,q.z)),0.0);
+}
+
+float hash(vec2 p){
+    return fract(sin(dot(p, vec2(12.9898,78.233))) * 43758.5453);
+}
+
+float boxFn(vec3 pos, float scale, float wobblePower, float swirlPower){
+    pos *= scale;
+
+    // subtle wobble (controlled)
+    pos += wobblePower * sin(pos * 2.5 + gTime * 2.0);
+
+    // horror distortion (reduced)
+    float n = hash(pos.xy);
+    pos.xy += wobblePower * 0.7 * sin(n * 25.0);
+
+    // swirl
+    float r = length(pos.xy);
+    float a = atan(pos.y,pos.x);
+    a += swirlPower * sin(gTime * 1.5 + r * 5.0);
+    pos.x = cos(a)*r;
+    pos.y = sin(a)*r;
+
+    return -sdBox(pos, vec3(.4,.4,.1));
+}
+
+float boxSet(vec3 p, float wobblePower, float swirlPower){
+    vec3 o = p;
+
+    float s = sin(gTime * 0.7);
+
+    p=o; p.y+=s*3.0; float b1 = boxFn(p,2.-abs(s)*1.5,wobblePower,swirlPower);
+    p=o; p.y-=s*3.0; float b2 = boxFn(p,2.-abs(s)*1.5,wobblePower,swirlPower);
+    p=o; p.x+=s*3.0; float b3 = boxFn(p,2.-abs(s)*1.5,wobblePower,swirlPower);
+    p=o; p.x-=s*3.0; float b4 = boxFn(p,2.-abs(s)*1.5,wobblePower,swirlPower);
+
+    p=o; p.xy *= rot(.82); float b5 = boxFn(p,.5,wobblePower,swirlPower)*6.;
+    p=o; float b6 = boxFn(p,.5,wobblePower,swirlPower)*6.;
+
+    return max(max(max(max(max(b1,b2),b3),b4),b5),b6);
+}
+
+float mapScene(vec3 p, float wobblePower, float swirlPower){
+    return boxSet(p, wobblePower, swirlPower);
+}
+
+void main(){
+    vec2 uv = gl_FragCoord.xy;
+    vec2 p = (uv*2.0 - iResolution) / min(iResolution.x, iResolution.y);
+
+    float t = iTime;
+
+    //-------------------------------------
+    // Phase transitions (long evolving)
+    //-------------------------------------
+    float p1 = smoothstep(0.0, 8.0, t) * (1.0 - smoothstep(8.0, 16.0, t));
+    float p2 = smoothstep(8.0, 16.0, t) * (1.0 - smoothstep(16.0, 24.0, t));
+    float p3 = smoothstep(16.0,24.0,t) * (1.0 - smoothstep(24.0,32.0,t));
+    float p4 = smoothstep(24.0,32.0,t) * (1.0 - smoothstep(32.0,40.0,t));
+    float p5 = smoothstep(32.0,40.0,t);
+
+    //-------------------------------------
+    // Controlled intensities (NO MELTDOWN)
+    //-------------------------------------
+    float swirlPower  = 0.15*p1 + 0.25*p2 + 0.36*p3 + 0.45*p4 + 0.55*p5;
+    float zoomPower   = 0.1*p1  + 0.2*p2  + 0.33*p3 + 0.42*p4 + 0.5*p5;
+    float wobblePower = 0.015*p1+ 0.02*p2 + 0.03*p3 + 0.04*p4 + 0.05*p5;
+    float glowPower   = 0.7*p1  + 1.0*p2  + 1.3*p3  + 1.5*p4  + 1.8*p5;
+
+    //-------------------------------------
+    // FRACTAL PORTAL (stable version)
+    //-------------------------------------
+    float zoom = 1.0 + zoomPower * sin(t * 2.0);
+    p /= zoom;
+
+    // subtle breathing (reduced from meltdown version)
+    p += 0.015 * p * sin(4.0 * length(p) + t * 1.5);
+
+    // swirl (stabilized)
+    p = rot(swirlPower * 0.15 * sin(t * 0.7)) * p;
+
+    // radial twist
+    float pr = length(p);
+    float pa = atan(p.y,p.x);
+    pa += swirlPower * 0.12 * sin(pr * 6.0 + t * 2.5);
+    p = vec2(cos(pa), sin(pa)) * pr;
+
+    //-------------------------------------
+    // Raymarch
+    //-------------------------------------
+    vec3 ro = vec3(0.0, 0.0, t * 4.0);
+    vec3 ray = normalize(vec3(p, 1.3));
+
+    ray.xy *= rot(0.2 * sin(t*1.0));
+    ray.yz *= rot(0.15 * sin(t*0.7));
+    ray.x  += 0.01 * sin(t * 1.4);
+
+    float tt = 0.1;
+    float glow = 0.0;
+
+    for(int i = 0; i < 110; i++){
+        gTime = t - float(i)*0.015;
+
+        vec3 pos = ro + ray * tt;
+        pos = mod(pos - 2., 4.) - 2.;
+
+        pos.xy *= 1.0 + 0.08 * p3 * sin(t + length(pos.xy)*3.0);
+
+        float d = mapScene(pos, wobblePower, swirlPower);
+        d = max(abs(d), 0.01);
+
+        float pulse = 0.5 + 0.5 * sin(t * (3.0 + p5 * 1.0));
+        glow += exp(-d * (13.0 + p5*3.0)) * (glowPower + 0.2 * pulse);
+
+        tt += d * 0.55;
+    }
+
+    //-------------------------------------
+    // COLOR & DARKNESS EVOLUTION
+    //-------------------------------------
+    vec3 col = rainbow(t * 0.25 + glow * 0.15);
+
+    col *= 1.0 - 0.25 * p4 * abs(sin(iTime * 30.0));
+
+    float abyss = exp(-length(p) * 5.0);
+    col *= 1.0 - abyss * (p5 * 0.8);
+
+    col *= glow * 0.05;
+
+    gl_FragColor = vec4(col, 1.0);
+}
+
+`;
+
+const material = new THREE.ShaderMaterial({
+    fragmentShader,
+    uniforms: {
+        iTime: { value: 0 },
+        iResolution: { value: new THREE.Vector2(window.innerWidth, window.innerHeight) }
+    }
+});
+
+scene.add(new THREE.Mesh(geometry, material));
+
+window.addEventListener("resize", () => {
+    renderer.setSize(innerWidth, innerHeight);
+    material.uniforms.iResolution.value.set(innerWidth, innerHeight);
+});
+
+function animate(t){
+    material.uniforms.iTime.value = t * 0.001;
+    renderer.render(scene, camera);
+    requestAnimationFrame(animate);
+}
+
+animate();
+
+</script>
+
+</body>
+</html>
